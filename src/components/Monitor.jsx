@@ -39,7 +39,7 @@ export const Monitor = () => {
                         <div style={{ fontSize: '0.85rem' }}>
                             <div style={{ marginBottom: '1rem' }}>
                                 <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Momento 1:</span>
-                                {sub.moment1Url ? <img src={sub.moment1Url} alt="Moment 1" /> : <p style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>Pendiente</p>}
+                                {sub.moment1Url ? <img src={sub.moment1Url} alt="Moment 1" style={{ width: '100%', borderRadius: '0.5rem', marginTop: '0.5rem', border: '1px solid var(--glass-border)' }} /> : <p style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>Pendiente</p>}
                             </div>
 
                             <div style={{ marginBottom: '1rem' }}>
@@ -51,7 +51,7 @@ export const Monitor = () => {
 
                             <div>
                                 <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Momento 3:</span>
-                                {sub.moment3Url ? <img src={sub.moment3Url} alt="Moment 3" /> : <p style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>Pendiente</p>}
+                                {sub.moment3Url ? <img src={sub.moment3Url} alt="Moment 3" style={{ width: '100%', borderRadius: '0.5rem', marginTop: '0.5rem', border: '1px solid var(--glass-border)' }} /> : <p style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>Pendiente</p>}
                             </div>
                         </div>
                     </div>

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { db, storage, auth } from '../firebase';
+import { db, auth } from '../firebase';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { LogOut, Upload, Send, CheckCircle } from 'lucide-react';
 
 export const Activity = () => {
@@ -29,142 +28,191 @@ export const Activity = () => {
         return () => unsub();
     }, [auth.currentUser]);
 
+    const compressImage = (file) => {
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (event) => {
+                const img = new Image();
+                img.src = event.target.result;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const MAX_WIDTH = 800;
+                    const MAX_HEIGHT = 600;
+                    let width = img.width;
+                    let height = img.height;
+
+                    if (width > height) {
+                        if (width > MAX_WIDTH) {
+                            height *= MAX_WIDTH / width;
+                            width = MAX_WIDTH;
+                        }
+                    } else {
+                        if (height > MAX_HEIGHT) {
+                            width *= MAX_HEIGHT / height;
+                            height = MAX_HEIGHT;
+                        }
+                    }
+
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+
+                    // Compress as JPEG with 0.6 quality
+                    const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+                    resolve(dataUrl);
+                };
+            };
+        });
+    };
+
     const handleUpload = async (moment, file) => {
         if (!file) return;
         setLoading(true);
         setError('');
-        setUploadProgress(0);
+        setUploadProgress(20);
 
         try {
-            const storageRef = ref(storage, `uploads/${auth.currentUser.uid}/${moment}_${Date.now()}_${file.name}`);
-            const uploadTask = import('firebase/storage').then(({ uploadBytesResumable }) => uploadBytesResumable(storageRef, file));
+            // Step 1: Compress
+            setUploadProgress(40);
+            const base64Image = await compressImage(file);
+            setUploadProgress(70);
 
-            // Note: Directly using ref logic but adding listeners
-            const { uploadBytesResumable } = await import('firebase/storage');
-            const task = uploadBytesResumable(storageRef, file);
+            // Step 2: Save to Firestore
+            const update = moment === 1 ? { moment1Url: base64Image } : { moment3Url: base64Image };
 
-            return new Promise((resolve, reject) => {
-                task.on('state_changed',
-                    (snapshot) => {
-                        const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                        setUploadProgress(Math.round(progress));
-                    },
-                    (err) => {
-                        console.error("Upload error:", err);
-                        let msg = "Error al subir archivo.";
-                        if (err.code === 'storage/unauthorized') msg = "No tienes permiso para subir. Revisa tu cuenta.";
-                        if (err.code === 'storage/retry-limit-exceeded') msg = "Tiempo de espera agotado. Revisa tu conexión.";
-                        setError(msg);
-                        setLoading(false);
-                        reject(err);
-                    },
-                    async () => {
-                        const url = await getDownloadURL(storageRef);
-                        const update = moment === 1 ? { moment1Url: url } : { moment3Url: url };
+            await setDoc(doc(db, 'submissions', auth.currentUser.uid), {
+                ...data,
+                ...update,
+                email: auth.currentUser.email,
+                lastUpdate: new Date().toISOString()
+            }, { merge: true });
 
-                        await setDoc(doc(db, 'submissions', auth.currentUser.uid), {
-                            ...data,
-                            ...update,
-                            email: auth.currentUser.email,
-                            lastUpdate: new Date().toISOString()
-                        }, { merge: true });
-
-                        setLoading(false);
-                        setUploadProgress(0);
-                        resolve();
-                    }
-                );
-            });
+            setUploadProgress(100);
+            setTimeout(() => {
+                setLoading(false);
+                setUploadProgress(0);
+            }, 500);
         } catch (err) {
             console.error("General error:", err);
-            setError("Error inesperado. Intenta de nuevo.");
+            setError("Error al procesar la imagen. Verifica el formato.");
             setLoading(false);
         }
     };
 
     const handleMoment2 = async () => {
         setLoading(true);
-        setError('');
         try {
             await setDoc(doc(db, 'submissions', auth.currentUser.uid), {
                 ...data,
+                moment2Text: data.moment2Text,
                 email: auth.currentUser.email,
                 lastUpdate: new Date().toISOString()
             }, { merge: true });
+            setStep(3);
         } catch (err) {
-            console.error("Submit error:", err);
-            setError("Error al guardar respuesta. Intenta de nuevo.");
+            setError("Error al guardar respuesta.");
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="container">
+        <div className="container" style={{ maxWidth: '800px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-                <h2>Actividad: Circulación Cerebral</h2>
+                <h1>Actividad: Circulación Cerebral</h1>
                 <button onClick={() => auth.signOut()} style={{ width: 'auto', padding: '0.5rem 1rem', background: 'var(--glass)', border: '1px solid var(--glass-border)' }}>
-                    <LogOut size={16} style={{ marginRight: '0.5rem' }} /> Salir
+                    <LogOut size={16} /> Salir
                 </button>
             </div>
 
             <div className="card">
-                {error && <p style={{ color: 'var(--error)', marginBottom: '1rem', textAlign: 'center' }}>{error}</p>}
-                {step === 1 && (
-                    <div className="moment-step">
-                        <h3>Momento 1: Anatomía Vascular</h3>
-                        <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem' }}>Sube una foto de tu esquema realizado sobre el Polígono de Willis.</p>
-                        <input type="file" id="moment1" hidden onChange={(e) => handleUpload(1, e.target.files[0])} />
-                        <div className="file-upload" onClick={() => !loading && document.getElementById('moment1').click()} style={{ cursor: loading ? 'not-allowed' : 'pointer' }}>
-                            <Upload size={32} style={{ marginBottom: '1rem', color: 'var(--primary)', opacity: loading ? 0.5 : 1 }} />
-                            <p>{loading ? (uploadProgress > 0 ? `Subiendo: ${uploadProgress}%` : 'Iniciando...') : 'Seleccionar Imagen'}</p>
-                            {loading && (
-                                <div style={{ width: '100%', height: '4px', background: 'rgba(255,255,255,0.1)', marginTop: '0.5rem', borderRadius: '2px' }}>
-                                    <div style={{ width: `${uploadProgress}%`, height: '100%', background: 'var(--primary)', transition: 'width 0.3s ease', borderRadius: '2px' }} />
-                                </div>
-                            )}
+                <div className="step-indicator">
+                    {[1, 2, 3].map(i => (
+                        <div key={i} className={`step ${step >= i ? 'active' : ''}`}>
+                            {step > i ? <CheckCircle size={16} /> : i}
                         </div>
+                    ))}
+                </div>
+
+                {error && <div className="error-message" style={{ marginBottom: '1rem' }}>{error}</div>}
+
+                {step === 1 && (
+                    <div className="fade-in">
+                        <h2 style={{ color: 'var(--primary)' }}>Momento 1: Registro Visual Inicial</h2>
+                        <p>Sube una imagen de tu esquema o notas iniciales sobre la circulación cerebral.</p>
+                        <div className="upload-area" onClick={() => !loading && document.getElementById('file1').click()}>
+                            <Upload size={48} color="var(--primary)" style={{ opacity: 0.5 }} />
+                            <p>{loading ? 'Comprimiendo y guardando...' : 'Haz clic para subir imagen'}</p>
+                            <input
+                                id="file1"
+                                type="file"
+                                accept="image/*"
+                                hidden
+                                onChange={(e) => handleUpload(1, e.target.files[0])}
+                                disabled={loading}
+                            />
+                        </div>
+                        {loading && (
+                            <div className="progress-container" style={{ marginTop: '1rem' }}>
+                                <div className="progress-bar" style={{ width: `${uploadProgress}%` }}></div>
+                                <small>{uploadProgress}%</small>
+                            </div>
+                        )}
                     </div>
                 )}
 
                 {step === 2 && (
-                    <div className="moment-step">
-                        <h3>Momento 2: Correlación Clínica</h3>
-                        <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem' }}>Escribe la importancia clínica de la autorregulación cerebral y qué arterias forman el sistema carotídeo.</p>
+                    <div className="fade-in">
+                        <h2 style={{ color: 'var(--primary)' }}>Momento 2: Análisis Teórico</h2>
+                        <p>Describe brevemente el trayecto de la arteria carótida interna.</p>
                         <textarea
-                            rows="5"
                             value={data.moment2Text}
                             onChange={(e) => setData({ ...data, moment2Text: e.target.value })}
-                            placeholder="Escribe tu respuesta aquí..."
+                            placeholder="Escribe tu análisis aquí..."
+                            style={{ minHeight: '150px', marginBottom: '1.5rem' }}
                         />
-                        <button onClick={handleMoment2} disabled={loading} style={{ marginTop: '1rem' }}>
-                            <Send size={16} style={{ marginRight: '0.5rem' }} /> Enviar Respuesta
+                        <button onClick={handleMoment2} disabled={loading || !data.moment2Text}>
+                            {loading ? 'Guardando...' : <><Send size={18} /> Continuar al Momento 3</>}
                         </button>
                     </div>
                 )}
 
                 {step === 3 && (
-                    <div className="moment-step">
-                        <h3>Momento 3: Circulación Anterior vs Posterior</h3>
-                        <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem' }}>Sube una foto comparando los territorios de irrigación.</p>
-                        <input type="file" id="moment3" hidden onChange={(e) => handleUpload(3, e.target.files[0])} />
-                        <div className="file-upload" onClick={() => !loading && document.getElementById('moment3').click()} style={{ cursor: loading ? 'not-allowed' : 'pointer' }}>
-                            <Upload size={32} style={{ marginBottom: '1rem', color: 'var(--primary)', opacity: loading ? 0.5 : 1 }} />
-                            <p>{loading ? (uploadProgress > 0 ? `Subiendo: ${uploadProgress}%` : 'Iniciando...') : 'Seleccionar Imagen'}</p>
-                            {loading && (
-                                <div style={{ width: '100%', height: '4px', background: 'rgba(255,255,255,0.1)', marginTop: '0.5rem', borderRadius: '2px' }}>
-                                    <div style={{ width: `${uploadProgress}%`, height: '100%', background: 'var(--primary)', transition: 'width 0.3s ease', borderRadius: '2px' }} />
-                                </div>
-                            )}
+                    <div className="fade-in">
+                        <h2 style={{ color: 'var(--primary)' }}>Momento 3: Conclusión Visual</h2>
+                        <p>Sube la imagen final de tu modelo del Polígono de Willis completado.</p>
+                        <div className="upload-area" onClick={() => !loading && document.getElementById('file3').click()}>
+                            <Upload size={48} color="var(--primary)" style={{ opacity: 0.5 }} />
+                            <p>{loading ? 'Comprimiendo y guardando...' : 'Haz clic para subir imagen'}</p>
+                            <input
+                                id="file3"
+                                type="file"
+                                accept="image/*"
+                                hidden
+                                onChange={(e) => handleUpload(3, e.target.files[0])}
+                                disabled={loading}
+                            />
                         </div>
+                        {loading && (
+                            <div className="progress-container" style={{ marginTop: '1rem' }}>
+                                <div className="progress-bar" style={{ width: `${uploadProgress}%` }}></div>
+                                <small>{uploadProgress}%</small>
+                            </div>
+                        )}
                     </div>
                 )}
 
                 {step === 4 && (
-                    <div className="moment-step" style={{ textAlign: 'center' }}>
-                        <CheckCircle size={64} style={{ color: 'var(--success)', marginBottom: '1.5rem' }} />
-                        <h3>¡Actividad Completada!</h3>
-                        <p style={{ color: 'var(--text-muted)' }}>Tu información ha sido registrada correctamente en tiempo real.</p>
+                    <div className="fade-in" style={{ textAlign: 'center', padding: '2rem' }}>
+                        <CheckCircle size={64} color="#10b981" style={{ marginBottom: '1rem' }} />
+                        <h2>¡Actividad Completada!</h2>
+                        <p>Tus respuestas han sido enviadas exitosamente al monitor del docente.</p>
+                        <div style={{ marginTop: '2rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                            {data.moment1Url && <div className="preview-card"><small>Momento 1</small><img src={data.moment1Url} alt="Preview 1" /></div>}
+                            {data.moment3Url && <div className="preview-card"><small>Momento 3</small><img src={data.moment3Url} alt="Preview 3" /></div>}
+                        </div>
                     </div>
                 )}
             </div>
